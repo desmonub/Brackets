@@ -75,7 +75,7 @@
           <label class="choice"><input type="radio" name="draw" value="random"><span>Random<small>Names are shuffled</small></span></label>
           <button id="reshuffle" class="link" type="button" hidden>Shuffle again</button>
         </fieldset>
-        <label class="choice"><input id="third" type="checkbox"><span>Play for third place<small id="third-help">The two losing semi-finalists meet</small></span></label>
+        <label class="choice"><input id="third" type="checkbox"><span>Play for third place<small id="third-help">Otherwise the losing semi-finalists share it</small></span></label>
       </div>
       <div class="panel-foot">
         <p id="summary" class="summary"></p>
@@ -97,6 +97,7 @@
     <section class="work" aria-label="Bracket">
       <nav id="tabs" class="tabs" aria-label="Rounds" hidden></nav>
       <div id="stage" class="stage" tabindex="-1"></div>
+      <p id="places" class="sr" role="status"></p>
       <footer class="bottom live-only">
         <div class="group">
           <button id="undo" class="btn icon bare" type="button" aria-label="Undo"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg></button>

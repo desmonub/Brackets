@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBracket, isBye, isReady, matchesIn, pickWinner, slotEntrant, winner } from '../js/bracket.js';
-import { ROW, TEXT, layoutSheet, printPages, sheetInk } from '../js/layout.js';
+import { THIRD, createBracket, isBye, isReady, matchesIn, pickWinner, placings, setThird, slotEntrant, winner } from '../js/bracket.js';
+import { MARK, ROW, TAB, TEXT, fitSize, layoutSheet, printPages, sheetInk } from '../js/layout.js';
 
 const make = (n) => createBracket({ names: Array.from({ length: n }, (_, i) => `P${i + 1}`), third: true });
 
@@ -53,6 +53,22 @@ test('the printout has every first-round name once', () => {
   }
 });
 
+test('the third place match stands in the column of the final, clear of everything', () => {
+  for (let n = 4; n <= 128; n += 1) {
+    const b = make(n);
+    for (const split of [false, true]) {
+      const l = layoutSheet(b, { split });
+      const t = l.third;
+      const column = l.twoSided ? l.winner : l.cols.find((c) => c.r === b.picks.length - 1);
+      assert.deepEqual([t.x, t.w], [column.x, column.w], 'the same edges as the column');
+      assert.equal(t.y2 - t.y1, ROW);
+      const over = l.slots.filter((s) => s.x < t.x + t.w && s.x + s.w > t.x).map((s) => s.y);
+      const semis = l.twoSided ? [l.winner.y] : l.slots.filter((s) => s.r === b.picks.length - 2).map((s) => s.y);
+      assert.ok(t.labelY - 14 > Math.max(...over, ...semis), 'heading and names below the lines that end here');
+    }
+  }
+});
+
 // Corners of the shape that a set of boxes makes together. A notch adds some.
 function corners(boxes) {
   const cuts = (a, b) => [...new Set(boxes.flatMap((x) => [x[a], x[b]]))].sort((x, y) => x - y);
@@ -91,4 +107,58 @@ test('the marked route is one shape with square corners, on whole pixels', () =>
       }
     }
   }
+});
+
+function played(n, third) {
+  let b = setThird(make(n), third);
+  for (let r = 0; r < b.picks.length; r += 1) {
+    for (let m = 0; m < matchesIn(b, r); m += 1) if (isReady(b, r, m) && !isBye(b, r, m)) b = pickWinner(b, r, m, (n + r + m) % 2).bracket;
+  }
+  return b.third ? pickWinner(b, THIRD, 0, n % 2).bracket : b;
+}
+
+test('second and third have a tab each, on their own line and off the route', () => {
+  for (let n = 2; n <= 128; n += 1) {
+    for (const third of [false, true]) {
+      const b = played(n, third);
+      for (const split of [false, true]) {
+        const l = layoutSheet(b, { split });
+        const ink = sheetInk(b, l, { route: winner(b) });
+        assert.equal(ink.second.length, 1);
+        assert.equal(ink.third.length, n === 2 ? 0 : n === 3 || b.third ? 1 : 2);
+        const lines = [...l.slots, ...(l.third ? [{ ...l.third, y: l.third.y1 }, { ...l.third, y: l.third.y2 }] : [])];
+        for (const [x1, y1, x2, y2] of [...ink.second, ...ink.third]) {
+          assert.deepEqual([x2 - x1, y2 - y1], [TAB, MARK]);
+          assert.ok(lines.some((s) => s.y === y2 && (s.mirror ? s.x + s.w === x2 : s.x === x1)), 'at the start of a line');
+          for (const [a1, b1, a2, b2] of ink.mark) assert.ok(a2 <= x1 || a1 >= x2 || b2 <= y1 || b1 >= y2, 'clear of the marker');
+        }
+      }
+      // Under the marker the tab goes, or it would cut into the route.
+      const [, second] = placings(b);
+      assert.equal(sheetInk(b, layoutSheet(b), { route: second.entrant }).second.length, 0);
+    }
+  }
+});
+
+test('no tab before a place is decided', () => {
+  const b = make(8);
+  const ink = sheetInk(b, layoutSheet(b));
+  assert.deepEqual([ink.second, ink.third], [[], []]);
+});
+
+test('a route that stops still has its upright to the join', () => {
+  const b = played(8, false);
+  const l = layoutSheet(b);
+  const [, second] = placings(b);
+  const s = l.slots.find((x) => x.r === 2 && slotEntrant(b, 2, x.i) === second.entrant);
+  const ink = sheetInk(b, l, { route: second.entrant });
+  const [top, bottom] = [Math.min(s.y, s.joinY), Math.max(s.y, s.joinY)];
+  assert.ok(ink.line.some(([x1, y1, , y2]) => x1 === s.x + s.w && y2 - y1 > bottom - top - MARK - 2 && y1 >= top - 1 && y2 <= bottom));
+});
+
+test('type gets smaller until it fits, down to a limit', () => {
+  const wide = (size) => size * 10;
+  assert.equal(fitSize(wide, 15, 12, 200), 15);
+  assert.equal(fitSize(wide, 15, 12, 135), 13);
+  assert.equal(fitSize(wide, 15, 12, 10), 12);
 });

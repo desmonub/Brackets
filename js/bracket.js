@@ -139,7 +139,16 @@ export function createBracket({ title = '', names, seeded = true, third = false 
 // With three entrants one semi-final is a bye, so third place is already known.
 export const canPlayThird = (n) => n >= 4;
 
+// The rounds in the order they are played. The third place match comes before
+// the final, as on the day.
+export function playOrder(b) {
+  const order = b.picks.map((_, r) => r);
+  if (b.third) order.splice(-1, 0, THIRD);
+  return order;
+}
+
 export function roundName(r, rounds) {
+  if (r === THIRD) return 'Third place';
   const left = rounds - r;
   if (left === 0) return 'Winner';
   if (left === 1) return 'Final';
@@ -196,6 +205,7 @@ export const matchScore = (b, r, m) => b.scores[scoreKey(r, m)] ?? ['', ''];
 export const winner = (b) => slotEntrant(b, b.picks.length, 0);
 
 export function roundProgress(b, r) {
+  if (r === THIRD) return { total: b.third ? 1 : 0, played: b.thirdPick === null ? 0 : 1 };
   let total = 0;
   let played = 0;
   b.picks[r].forEach((pick, m) => {
@@ -205,6 +215,53 @@ export function roundProgress(b, r) {
   });
   return { total, played };
 }
+
+// Everything played, the third place match too when there is one.
+export const isFinished = (b) => winner(b) !== null && (!b.third || b.thirdPick !== null);
+
+// Who came where, as far as it is settled: [{ place, entrant, joint }].
+// With a third place match its winner is third and its loser fourth. Without
+// one the two losing semi-finalists share third. Among three entrants only one
+// semi-final is played, so its loser is third alone.
+export function placings(b) {
+  const last = b.picks.length - 1;
+  const list = [];
+  const add = (place, entrant, joint = false) => list.push({ place, entrant, joint });
+  const final = b.picks[last][0];
+  if (final !== null) {
+    const pair = matchEntrants(b, last, 0);
+    add(1, pair[final]);
+    add(2, pair[1 - final]);
+  }
+  if (b.third) {
+    if (b.thirdPick !== null) {
+      const pair = matchEntrants(b, THIRD);
+      add(3, pair[b.thirdPick]);
+      add(4, pair[1 - b.thirdPick]);
+    }
+  } else if (last > 0) {
+    b.picks[last - 1].forEach((pick, m) => {
+      if (pick !== null) add(3, matchEntrants(b, last - 1, m)[1 - pick], canPlayThird(b.names.length));
+    });
+  }
+  return list;
+}
+
+// The place that belongs on one name in the drawing: 2 for the losing finalist,
+// 3 for whoever is third, null for everybody else. First has a line of its own.
+export function placeAt(b, r, i) {
+  const last = b.picks.length - 1;
+  if (r === THIRD) return b.thirdPick === i ? 3 : null;
+  if (r !== last && (r !== last - 1 || b.third)) return null;
+  const pick = b.picks[r][i >> 1];
+  if (pick === null || pick === i % 2) return null;
+  return r === last ? 2 : 3;
+}
+
+export const ordinal = (place) => ['', '1st', '2nd', '3rd', '4th'][place];
+
+// What to write where a third place player is still missing.
+export const loserOf = (side) => `Loser of semi-final ${side + 1}`;
 
 // Every match one entrant has been part of, in order.
 export function runOf(b, entrant) {

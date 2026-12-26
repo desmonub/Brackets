@@ -44,6 +44,7 @@
   --ink: oklch(0.96 0.006 110); /* names, and the lines of whoever won */
   --mark: oklch(0.87 0.165 98); /* the highlighter, and nothing else */
   --on-mark: oklch(0.2 0.01 110);
+  --third: var(--soft); /* the tab for third; second has the ink */
   --mark-line: var(--mark); /* the ribbon between rounds */
   --bad: oklch(0.76 0.13 30);
 
@@ -209,7 +210,8 @@ body .stage.dragging, body .stage.dragging * { cursor: grabbing !important; user
 /* The lines and the marker, drawn by sheetInk in layout.js. */
 .ink { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 .ink .line { fill: var(--line); }
-.ink .won { fill: var(--ink); }
+.ink .won, .ink .second { fill: var(--ink); }
+.ink .third { fill: var(--third); }
 .ink .mark { fill: var(--mark); }
 .ink .marked { fill: var(--mark-line); }
 
@@ -259,6 +261,7 @@ body .stage.dragging, body .stage.dragging * { cursor: grabbing !important; user
 
 .side.mirror .name { flex-direction: row-reverse; padding: 0 0.66em 0.22em 2.9em; text-align: right; }
 .side.mirror .seed { text-align: right; }
+.side.empty .name, .side.mirror.empty .name { padding-inline: 0.66em; }
 .side.mirror .score { right: auto; left: 0.3em; text-align: left; }
 .side.mirror.bye::before { right: auto; left: 0.8em; }
 
@@ -268,17 +271,28 @@ body .stage.dragging, body .stage.dragging * { cursor: grabbing !important; user
 .side.won .who, .side.won .score { font-weight: 600; }
 .side .name:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; z-index: 3; }
 
+.side.placed .who { color: var(--ink); font-weight: 600; }
+/* Second and third: a tab at the start of the line, drawn by sheetInk. The
+   marker is a tab already, so on it the place is only written. */
+.place { position: absolute; left: 0; bottom: 0; width: calc(38em / 13); padding-bottom: 0.25em; color: var(--bg); font-size: 0.8125em; font-weight: 600; line-height: 1.45; text-align: center; pointer-events: none; }
+.side.mirror .place { left: auto; right: 0; }
+.side.placed .name { padding-left: calc(48em / 15); }
+.side.mirror.placed .name { padding-left: 2.9em; padding-right: calc(48em / 15); }
+
 .third-label { position: absolute; padding: 0 0.625em; color: var(--soft); line-height: 1.2; white-space: nowrap; }
 .third-label span { font-size: 0.875em; }
+.third-label.centred { text-align: center; }
+.side[data-key^='third'].empty .who { color: var(--soft); font-size: calc(13em / 15); }
 
-.winner { position: absolute; display: flex; align-items: flex-end; padding: 0 0.625em 0.42em; }
+.winner { position: absolute; display: grid; grid-template-columns: auto minmax(0, auto); justify-content: start; align-content: end; align-items: baseline; padding: 0 0.625em 0.42em; }
 .winner.centred { justify-content: center; }
+.winner .first { width: calc(34em / 15); font-size: 0.9375em; font-weight: 600; line-height: 1.6; }
 .winner .who { position: relative; font-weight: 600; line-height: 1.25; }
 
 /* Names under the highlighter. */
 .winner.marked { color: var(--on-mark); }
 .marked > .name { color: var(--on-mark); }
-.side.marked .who, .side.marked .seed, .side.marked .score, .side.marked.bye::before { color: var(--on-mark); }
+.side.marked .who, .side.marked .seed, .side.marked .place, .side.marked .score, .side.marked.bye::before { color: var(--on-mark); }
 .side.marked .score:hover, .side.marked .score:focus { background: var(--on-mark); color: var(--mark); }
 .side.marked .score::placeholder { color: var(--on-mark); opacity: 0.8; }
 .side.marked .who, .side.marked .score, .winner.marked .who { font-weight: 700; }
@@ -288,8 +302,8 @@ body .stage.dragging, body .stage.dragging * { cursor: grabbing !important; user
 .sweep { --pace: 160ms; }
 .sweep .route { animation: sweep calc(var(--columns) * var(--pace)) linear both; }
 .sweep.from-right .route { animation-name: sweep-back; }
-.sweep .side.marked :is(.who, .seed, .score) { animation: wait 1ms step-end both; animation-delay: calc(var(--r) * var(--pace) + 30ms); }
-.sweep .winner .who { animation: show 240ms ease both; animation-delay: calc(var(--r) * var(--pace) + 60ms); }
+.sweep .side.marked :is(.who, .seed, .place, .score) { animation: wait 1ms step-end both; animation-delay: calc(var(--r) * var(--pace) + 30ms); }
+.sweep .winner :is(.first, .who) { animation: show 240ms ease both; animation-delay: calc(var(--r) * var(--pace) + 60ms); }
 @keyframes sweep { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes sweep-back { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
 @keyframes wait { from { color: var(--ink); } }
@@ -316,10 +330,13 @@ body[data-view='rounds'] .stage { display: block; align-content: normal; }
 .rounds { max-width: 1400px; margin: 0 auto; padding: var(--s3) var(--s5) var(--s6); }
 .matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); column-gap: 56px; }
 .match { position: relative; padding: var(--s3) 0 var(--s3); }
-.match h3 { padding: var(--s3) var(--s2) 0; font-size: 15px; font-weight: 400; color: var(--soft); }
 .rounds .side { position: relative; height: 52px; font-size: 18px; }
 .rounds .side .name { padding: 0 72px 8px 10px; font-size: inherit; }
 .rounds .side .name::after { content: none; }
+.rounds .side .place { top: 4px; width: 46px; padding: 0 0 8px; display: grid; align-items: end; background: var(--ink); font-size: 15px; line-height: 1.5; }
+.rounds .side[data-place='3'] .place { background: var(--third); }
+.rounds .side:is(.marked, [data-place='']) .place { background: none; }
+.rounds .side.placed .name { padding-left: 58px; }
 /* An upright shares its right edge, and its top or foot, with the line it leaves. */
 .rounds .side { --w: 1px; --pen: var(--line); }
 .rounds .side.won { --w: 3px; --pen: var(--ink); }
@@ -335,16 +352,27 @@ body[data-view='rounds'] .stage { display: block; align-content: normal; }
 .rounds .side.marked.won .arm.down { border: 0; }
 .rounds .side.marked.won .arm.down::before { content: ''; position: absolute; inset: 0 5px 0 0; background: var(--pen); }
 .rounds .side.marked.won:has(.arm.down)::after { right: 5px; }
-.rounds .side.empty .who { color: var(--soft); }
+.rounds .side.empty .who { color: var(--soft); font-size: inherit; }
 .rounds .score { right: 6px; bottom: 4px; width: 60px; height: 44px; font-size: inherit; text-align: right; padding: 8px 8px 0; }
 .byes { margin-top: var(--s4); padding: 0 10px; color: var(--soft); max-width: 75ch; }
 .byes b { font-weight: 600; color: var(--ink); }
 .next { margin: var(--s5) 0 0; min-height: 48px; padding: 0 var(--s5); }
 
 .finish { max-width: 640px; margin: 0 auto; padding-top: var(--s6); }
-.finish-label { color: var(--soft); }
-.champion { margin: var(--s2) 0 var(--s6); font-size: clamp(32px, 9vw, 60px); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
-.champion span { padding: 0.02em 0.18em; margin-left: -0.18em; background: var(--mark); color: var(--on-mark); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.finish h2 { margin-bottom: var(--s3); font-size: 17px; overflow-wrap: anywhere; }
+.places { margin-bottom: var(--s6); }
+.places li { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: var(--s4); --row: 30px; margin-bottom: var(--s3); font-size: 20px; line-height: var(--row); }
+/* Beside the first line of a name that takes more than one. */
+.places .place { position: static; align-self: start; width: 46px; margin-top: calc((var(--row) - 32px) / 2); padding: 0; background: var(--ink); font-size: 15px; line-height: 32px; }
+.places [data-place='3'] .place { background: var(--third); }
+.places :is([data-place='4'], .open) .place { background: none; color: var(--soft); }
+.places [data-place='4'] .who { color: var(--soft); }
+.places .who { overflow: visible; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.places [data-place='4'] .who { font-weight: 400; }
+.places .link { justify-self: start; font-size: 15px; }
+.places [data-place='1'] { --size: clamp(32px, 9vw, 60px); --row: calc(var(--size) * 1.2); margin-bottom: var(--s5); font-size: var(--size); }
+.places [data-place='1'] .place { background: var(--mark); color: var(--on-mark); }
+.places [data-place='1'] .who span { padding: 0.02em 0.18em; margin-left: -0.18em; background: var(--mark); color: var(--on-mark); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .run { margin-bottom: var(--s5); border-top: 1px solid var(--line); }
 .run li { display: grid; grid-template-columns: 8.5em minmax(0, 1fr) auto; gap: var(--s3); padding: 10px 0; border-bottom: 1px solid var(--line); }
 .when { color: var(--soft); }
@@ -431,7 +459,7 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 @media (forced-colors: active) {
   .ink .line, .ink .won { fill: CanvasText; }
   .rounds .side.won::after { border-color: Highlight; }
-  .ink, .side.marked, .winner.marked, .champion span { forced-color-adjust: none; }
+  .ink, .side.marked, .winner.marked, .place, .places [data-place='1'] .who span { forced-color-adjust: none; }
 }
 
 /* ---------- paper ---------- */

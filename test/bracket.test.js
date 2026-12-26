@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_ENTRANTS, THIRD, byeEntrant, canPlayThird, createBracket, fromLink, isBye, isReady,
+  MAX_ENTRANTS, THIRD, byeEntrant, canPlayThird, createBracket, fromLink, isBye, isFinished, isReady,
   matchEntrants, matchPick, matchScore, matchesIn, migrateOld, pack, parseEntrants, pickWinner,
-  renameEntrant, roundProgress, runOf, seedOrder, setScore, setThird, setTitle, shuffled, slotEntrant,
+  placeAt, placings, playOrder, renameEntrant, roundProgress, runOf, seedOrder, setScore, setThird, setTitle, shuffled, slotEntrant,
   toLink, unpack, winner, withoutRepeats,
 } from '../js/bracket.js';
 
@@ -212,6 +212,115 @@ test('third place is between the losing semi-finalists', () => {
   assert.equal(pickWinner(b, 1, 0, 0).bracket.thirdPick, 1, 'the final does not touch it');
   assert.equal(setThird(b, false).thirdPick, null);
   assert.equal(make(3, { third: true }).third, false);
+});
+
+// Each place as "3 name", with an = for a shared one.
+const table = (b) => placings(b).map((p) => `${p.place}${p.joint ? '=' : ''} ${b.names[p.entrant]}`);
+const win = (b, ...list) => list.reduce((x, [r, m, side]) => pickWinner(x, r, m, side).bracket, b);
+
+test('places without a third place match: the losing semi-finalists share third', () => {
+  // The draw of four is P1 P4, P3 P2.
+  let b = make(4);
+  assert.deepEqual(table(b), []);
+  b = win(b, [0, 0, 0]);
+  assert.deepEqual(table(b), ['3= P4'], 'out of the final, so third whatever comes next');
+  b = win(b, [0, 1, 1]);
+  assert.deepEqual(table(b), ['3= P4', '3= P3']);
+  b = win(b, [1, 0, 1]);
+  assert.deepEqual(table(b), ['1 P2', '2 P1', '3= P4', '3= P3']);
+  assert.ok(isFinished(b));
+  assert.deepEqual([0, 1, 2, 3].map((i) => placeAt(b, 0, i)), [null, 3, 3, null]);
+  assert.deepEqual([0, 1].map((i) => placeAt(b, 1, i)), [2, null]);
+});
+
+test('places with a third place match: its winner is third, its loser fourth', () => {
+  let b = win(make(4, { third: true }), [0, 0, 0], [0, 1, 1]);
+  assert.deepEqual(table(b), [], 'nobody is third before it is played');
+  const finalFirst = win(b, [1, 0, 0]);
+  assert.deepEqual(table(finalFirst), ['1 P1', '2 P2']);
+  assert.equal(isFinished(finalFirst), false, 'third place is still open');
+  b = win(b, [THIRD, 0, 1]);
+  assert.deepEqual(table(b), ['3 P3', '4 P4'], 'decided before the final');
+  b = win(b, [1, 0, 0]);
+  assert.deepEqual(table(b), ['1 P1', '2 P2', '3 P3', '4 P4']);
+  assert.ok(isFinished(b));
+  assert.deepEqual([placeAt(b, THIRD, 0), placeAt(b, THIRD, 1)], [null, 3]);
+  assert.ok([0, 1, 2, 3].every((i) => placeAt(b, 0, i) === null), 'not on the semi-finals as well');
+  // Leaving the match out again falls back to a shared third.
+  assert.deepEqual(table(setThird(b, false)), ['1 P1', '2 P2', '3= P4', '3= P3']);
+  assert.equal(isFinished(setThird(setThird(b, false), true)), false);
+});
+
+test('places among two and three', () => {
+  const two = win(make(2), [0, 0, 1]);
+  assert.deepEqual(table(two), ['1 P2', '2 P1']);
+  assert.ok(isFinished(two));
+  let three = make(3);
+  const [m] = [0, 1].filter((x) => !isBye(three, 0, x));
+  three = win(three, [0, m, 0]);
+  assert.deepEqual(table(three), ['3 P2'], 'alone in third');
+  assert.deepEqual(table(win(three, [1, 0, 0])), ['1 P1', '2 P3', '3 P2']);
+});
+
+test('places for every size, and the drawing agrees with the list', () => {
+  for (let n = 2; n <= MAX_ENTRANTS; n += 1) {
+    for (const third of [false, true]) {
+      let { b } = playOut(make(n, { third }), dice(n));
+      if (b.third) b = win(b, [THIRD, 0, n % 2]);
+      assert.ok(isFinished(b));
+      const list = placings(b);
+      assert.equal(new Set(list.map((p) => p.entrant)).size, list.length, 'nobody twice');
+      assert.deepEqual(list.map((p) => p.place), n === 2 ? [1, 2] : n === 3 ? [1, 2, 3] : third ? [1, 2, 3, 4] : [1, 2, 3, 3]);
+      const drawn = [];
+      const see = (r, i, e) => { if (placeAt(b, r, i) !== null) drawn.push(`${placeAt(b, r, i)} ${e}`); };
+      for (let r = 0; r < b.picks.length; r += 1) for (let i = 0; i < matchesIn(b, r) * 2; i += 1) see(r, i, slotEntrant(b, r, i));
+      if (b.third) matchEntrants(b, THIRD).forEach((e, i) => see(THIRD, i, e));
+      assert.deepEqual(drawn.sort(), list.filter((p) => p.place === 2 || p.place === 3).map((p) => `${p.place} ${p.entrant}`).sort());
+    }
+  }
+});
+
+test('the third place match is played before the final', () => {
+  assert.deepEqual(playOrder(make(8, { third: true })), [0, 1, THIRD, 2]);
+  assert.deepEqual(playOrder(make(4, { third: true })), [0, THIRD, 1]);
+  assert.deepEqual(playOrder(make(8)), [0, 1, 2]);
+  assert.deepEqual(playOrder(make(2, { third: true })), [0]);
+  const b = win(make(4, { third: true }), [0, 0, 0], [0, 1, 1]);
+  assert.deepEqual(roundProgress(b, THIRD), { total: 1, played: 0 });
+  assert.deepEqual(roundProgress(win(b, [THIRD, 0, 0]), THIRD), { total: 1, played: 1 });
+  assert.deepEqual(roundProgress(make(4), THIRD), { total: 0, played: 0 });
+});
+
+test('a changed semi-final takes back the third place match with its scores', () => {
+  let b = win(make(8, { third: true }), [0, 0, 0], [0, 1, 0], [0, 2, 0], [0, 3, 0], [1, 0, 0], [1, 1, 0], [THIRD, 0, 0]);
+  b = setScore(b, THIRD, 0, 0, '3');
+  for (const side of [0, 1]) { // taken back, or given to the other
+    const { bracket: next, cleared } = pickWinner(b, 1, 0, side);
+    assert.equal(cleared, 1, 'and it is counted, so that the page says so');
+    assert.equal(next.thirdPick, null);
+    assert.equal(next.scores[THIRD], undefined);
+    assert.deepEqual(table(next), []);
+  }
+  // A new result in the final leaves it alone.
+  const final = pickWinner(win(b, [2, 0, 0]), 2, 0, 1);
+  assert.equal(final.cleared, 0);
+  assert.equal(final.bracket.thirdPick, 0);
+  assert.deepEqual(final.bracket.scores[THIRD], ['3', '']);
+});
+
+test('links made before places were marked still open, and come out the same', () => {
+  // Copied from the page as it was.
+  const withMatch = 'WzEsIk9sZCBjdXAiLDMsIkFublxuQm9iXG5DeVxuRGVlXG5FdmUiLCItMS0tMDAxIiwwLFtbIjAuMSIsIiIsIjExIl0sWyJ0aGlyZCIsIjMiLCIiXV1d';
+  const b = fromLink(withMatch);
+  assert.equal(b.title, 'Old cup');
+  assert.deepEqual(b.picks, [[null, 1, null, null], [0, 0], [1]]);
+  assert.equal(b.thirdPick, 0);
+  assert.deepEqual(b.scores, { 0.1: ['', '11'], third: ['3', ''] });
+  assert.equal(toLink(b), withMatch);
+  assert.equal(placings(b).length, 4);
+  const without = 'WzEsIiIsMSwiQW5uXG5Cb2JcbkN5XG5EZWUiLCIwMTAiXQ';
+  assert.equal(toLink(fromLink(without)), without);
+  assert.deepEqual(table(fromLink(without)), ['1 Ann', '2 Bob', '3= Dee', '3= Cy']);
 });
 
 test('a rename keeps every result', () => {

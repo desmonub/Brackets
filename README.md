@@ -26,7 +26,7 @@ When the number of names is not 2, 4, 8, 16 and so on, some of them skip the fir
 Some other things it does:
 
 - shows the draw as one sheet, from two sides, or round by round, which is the default on a phone
-- plays a third place match if you want one
+- marks first, second and third, with a third place match if you want one; without it the losing semi-finalists share third
 - lets you fix a misspelt name halfway through without losing results
 - saves by itself in the browser, along with your last 50 brackets
 - puts the whole bracket into a link you can send to someone

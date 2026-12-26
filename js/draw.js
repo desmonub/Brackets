@@ -2,8 +2,8 @@
 // HTML; this one turns the same layout into plain lines and text, as SVG for
 // the printer and on a canvas for a saved image.
 
-import { THIRD, matchEntrants, matchPick, matchScore, slotEntrant, winner } from './bracket.js';
-import { layoutSheet, pathOf, printPages, sheetInk } from './layout.js';
+import { THIRD, loserOf, matchEntrants, matchPick, matchScore, ordinal, placeAt, slotEntrant, winner } from './bracket.js';
+import { FIRST, NAME, TAB, fitSize, layoutSheet, pathOf, printPages, sheetInk } from './layout.js';
 
 export const FAMILY = "'Encode Sans', 'Segoe UI', system-ui, sans-serif";
 const PAD = 36;
@@ -39,7 +39,7 @@ function sheetMarks(b, layout, theme, { label = '', step = 0 } = {}) {
   const champion = winner(b);
   // Light rules first, then the heavy ones, then the winner's route, then names.
   const ink = sheetInk(b, layout, { route: champion, step });
-  for (const [part, color] of [['line', theme.line], ['won', theme.ink], ['mark', theme.mark], ['marked', theme.markLine]]) {
+  for (const [part, color] of [['line', theme.line], ['won', theme.ink], ['second', theme.ink], ['third', theme.soft], ['mark', theme.mark], ['marked', theme.markLine]]) {
     if (ink[part].length) marks.push({ kind: 'path', d: pathOf(ink[part]), color });
   }
 
@@ -53,21 +53,27 @@ function sheetMarks(b, layout, theme, { label = '', step = 0 } = {}) {
     text(c.label, at[0], -12, 13, { color: theme.soft, anchor: at[1] });
   }
 
-  const name = (entrant, x, y, w, { mirror = false, won = null, score = '', seed = false, bye = false, marked = false }) => {
-    const weight = won ? 600 : 400;
+  const name = (entrant, x, y, w, { mirror = false, won = null, score = '', seed = false, bye = false, marked = false, place = null }) => {
+    const weight = won || place !== null ? 600 : 400;
     const soft = marked ? theme.markInk : theme.soft;
-    const color = marked ? theme.markInk : won === false ? theme.soft : theme.ink;
+    const color = marked ? theme.markInk : won === false && place === null ? theme.soft : theme.ink;
     const from = mirror ? x + w - 10 : x + 10;
     const dir = mirror ? -1 : 1;
     const anchor = mirror ? 'end' : 'start';
     let start = from;
+    if (place !== null) {
+      text(ordinal(place), mirror ? x + w - TAB / 2 : x + TAB / 2, y - 8, 13, { weight: 600, color: marked ? theme.markInk : theme.bg, anchor: 'middle' });
+      start += TAB * dir;
+    }
     if (seed) {
-      text(String(entrant + 1), from, y - 8, 11, { color: soft, anchor });
+      text(String(entrant + 1), start, y - 8, 11, { color: soft, anchor });
       start += 20 * dir;
     }
     const tail = bye ? 'Bye' : score;
     const tailW = tail ? textWidth(tail, bye ? 12 : 14, weight) + 10 : 0;
-    text(b.names[entrant], start, y - 8, 15, { weight, color, anchor, max: w - 20 - tailW - Math.abs(start - from) });
+    const max = w - 20 - tailW - Math.abs(start - from);
+    const size = place === null ? NAME : fitSize((s) => textWidth(b.names[entrant], s, weight), NAME, 12, max);
+    text(b.names[entrant], start, y - 8, size, { weight, color, anchor, max });
     text(tail, mirror ? x + 10 : x + w - 10, y - 8, bye ? 12 : 14, { weight, color: bye ? soft : color, anchor: mirror ? 'start' : 'end' });
   };
 
@@ -85,26 +91,30 @@ function sheetMarks(b, layout, theme, { label = '', step = 0 } = {}) {
         bye: s.bye,
         seed: b.seeded && s.r === 0,
         score: isMatch && !s.bye ? matchScore(b, s.r, s.m)[s.side] : '',
+        place: placeAt(b, s.r, s.i),
       });
     }
   }
 
   const w = layout.winner;
   if (w && champion !== null) {
-    const at = w.centred ? w.x + w.w / 2 : w.x + 10;
-    let size = 24;
-    while (size > 15 && textWidth(b.names[champion], size, 600) > w.w - 24) size -= 1;
-    text(b.names[champion], at, w.y - 14, size, { weight: 600, color: theme.markInk, anchor: w.centred ? 'middle' : 'start', max: w.w - 24 });
+    const max = w.w - 24 - FIRST;
+    const wide = (s) => textWidth(b.names[champion], s, 600);
+    const size = fitSize(wide, 24, NAME, max);
+    const at = w.centred ? w.x + (w.w - FIRST - Math.min(max, wide(size))) / 2 : w.x + 10;
+    text(ordinal(1), at, w.y - 14, NAME, { weight: 600, color: theme.markInk });
+    text(b.names[champion], at + FIRST, w.y - 14, size, { weight: 600, color: theme.markInk, max });
   }
 
   const t = layout.third;
   if (t) {
-    text('Third place', t.x + 10, t.labelY, 13, { color: theme.soft });
+    text('Third place', t.centred ? t.x + t.w / 2 : t.x + 10, t.labelY, 13, { color: theme.soft, anchor: t.centred ? 'middle' : 'start' });
     [0, 1].forEach((side) => {
       const y = side ? t.y2 : t.y1;
       const entrant = matchEntrants(b, THIRD)[side];
       const won = b.thirdPick === null ? null : b.thirdPick === side;
-      if (entrant !== null) name(entrant, t.x, y, t.w, { won, score: matchScore(b, THIRD)[side] });
+      if (entrant !== null) name(entrant, t.x, y, t.w, { won, score: matchScore(b, THIRD)[side], place: placeAt(b, THIRD, side) });
+      else text(loserOf(side), t.x + 10, y - 8, 13, { color: theme.soft });
     });
   }
   return marks;

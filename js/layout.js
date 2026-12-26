@@ -4,15 +4,19 @@
 // The sheet is the paper kind: a name sits on a line, the two lines of a match
 // are joined on the right, and the winner's line carries on from the join.
 
-import { THIRD, isBye, matchEntrants, matchPick, roundName, slotEntrant, slotsIn, winner } from './bracket.js';
+import { THIRD, isBye, matchEntrants, matchPick, placeAt, roundName, slotEntrant, slotsIn, winner } from './bracket.js';
 
 export const ROW = 34; // from one name to the other in a match
 export const GAP = 14; // extra air between two matches
 export const TEXT = 28; // height of the name standing on its line
-const MARK = 26; // height of the marker over a name
+export const MARK = 26; // height of the marker over a name
+export const TAB = 38; // width of the tab with a place in it, at the start of a line
+export const NAME = 15; // size of a name
 export const CROWN = MARK + ROW / 2; // the winner is written larger; this lines up with the marker of a two-name final
+export const FIRST = 34; // room for "1st" in front of the winner
 const STRIP = 7; // and its width where it runs from one round to the next
 const TOP = 12;
+const LABEL = 24; // height of the heading over the third place match
 
 // opts.colW   width of one round
 // opts.split  draw half the field from each side, meeting in the middle
@@ -106,8 +110,12 @@ export function layoutSheet(b, { colW = 190, split = false, part = null, from = 
 
   let third = null;
   if (winner && b.third) {
-    const y = winner.y + ROW * 2.6;
-    third = { r: THIRD, x: winner.x + (winner.centred ? 0 : 12), w: winner.w - 12 - (winner.centred ? 0 : 12), y1: y + TEXT, y2: y + TEXT + ROW, labelY: y - 4 };
+    // It is played alongside the final, so it stands in the final's column under
+    // the lower semi-final. From two sides that column is the middle one.
+    const above = twoSided ? winner.y + LABEL : slots.reduce((y, s) => (s.r === rounds - 2 ? Math.max(y, s.y) : y), 0);
+    const y = above + GAP + LABEL;
+    const col = twoSided ? winner : { x: winner.x - colW, w: colW };
+    third = { r: THIRD, x: col.x, w: col.w, y1: y + TEXT, y2: y + TEXT + ROW, labelY: y - 6, centred: twoSided };
     height = Math.max(height, third.y2);
   }
 
@@ -133,6 +141,10 @@ export function layoutSheet(b, { colW = 190, split = false, part = null, from = 
 // opts.step   size of one screen pixel, so that no edge falls between two
 // opts.under  keep the lines the marker covers, for while it is being drawn.
 //             Otherwise they are left out: on paper they would show at its edge.
+//
+// Second and third get a solid tab where their line starts, as `second` and
+// `third`. Under the marker they get none, because the marker is that already,
+// and a tab would cut into the route.
 export function sheetInk(b, layout, { route = null, zoom = 1, step = 0, under = false } = {}) {
   const snap = (v) => (step ? Math.round(v / step) * step : v);
   const at = (v) => snap(v * zoom);
@@ -140,10 +152,10 @@ export function sheetInk(b, layout, { route = null, zoom = 1, step = 0, under = 
   const thick = Math.max(thin + step, snap(Math.max(2, 2.7 * zoom)));
   const strip = Math.max(thick + step, at(STRIP));
 
-  const ink = { line: [], won: [], mark: [], marked: [] };
+  const ink = { line: [], won: [], second: [], third: [], mark: [], marked: [] };
   const box = (list, x1, y1, x2, y2) => list.push([Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]);
 
-  const slot = ({ x, w, y, joinY, mirror = false }, entrant, won, { rises = false, armWon = won, meets = 0 } = {}) => {
+  const slot = ({ x, w, y, joinY, mirror = false }, entrant, won, { rises = false, armWon = won, meets = 0, place = null } = {}) => {
     const [from, to] = mirror ? [at(x + w), at(x)] : [at(x), at(x + w)];
     const dir = mirror ? -1 : 1;
     const base = at(y);
@@ -157,7 +169,15 @@ export function sheetInk(b, layout, { route = null, zoom = 1, step = 0, under = 
       else if (join !== null && at(joinY - meets) > base) box(armWon ? ink.won : ink.line, to, base - thin, to + dir * arm, at(joinY - meets));
     }
 
-    if (!onRoute) return;
+    if (!onRoute) {
+      if (place !== null) box(place === 2 ? ink.second : ink.third, from, at(y - MARK), at(mirror ? x + w - TAB : x + TAB), base);
+      return;
+    }
+    // Where the route stops, the printed upright still has to reach the join.
+    if (!under && !armWon && join !== null) {
+      if (join < base) box(ink.line, to, join - thin, to + dir * thin, at(y - MARK));
+      else box(ink.line, to, base, to + dir * thin, join);
+    }
     const goesOn = armWon && join !== null;
     const edge = to + dir * (goesOn ? strip : thin);
     box(ink.mark, from, at(y - MARK), edge, base);
@@ -176,7 +196,7 @@ export function sheetInk(b, layout, { route = null, zoom = 1, step = 0, under = 
   const marks = (r, i) => (under || route === null || slotEntrant(b, r, i) !== route ? 0 : r === b.picks.length ? CROWN : MARK);
   for (const s of layout.slots) {
     const pick = s.r < b.picks.length ? matchPick(b, s.r, s.m) : null;
-    slot(s, slotEntrant(b, s.r, s.i), pick !== null && pick === s.side, { rises: rose(s.r, s.i), meets: marks(s.r + 1, s.m) });
+    slot(s, slotEntrant(b, s.r, s.i), pick !== null && pick === s.side, { rises: rose(s.r, s.i), meets: marks(s.r + 1, s.m), place: placeAt(b, s.r, s.i) });
   }
   const w = layout.winner;
   if (w) {
@@ -192,9 +212,16 @@ export function sheetInk(b, layout, { route = null, zoom = 1, step = 0, under = 
   const t = layout.third;
   if (t) {
     const pair = matchEntrants(b, THIRD);
-    [t.y1, t.y2].forEach((y, side) => slot({ x: t.x, w: t.w, y, joinY: (t.y1 + t.y2) / 2 }, pair[side], b.thirdPick === side, { armWon: false }));
+    [t.y1, t.y2].forEach((y, side) => slot({ x: t.x, w: t.w, y, joinY: (t.y1 + t.y2) / 2 }, pair[side], b.thirdPick === side, { armWon: false, place: placeAt(b, THIRD, side) }));
   }
   return ink;
+}
+
+// The largest size, going down by one, at which a text still fits.
+// `widthAt` measures it; this file knows nothing about type.
+export function fitSize(widthAt, size, least, max) {
+  while (size > least && widthAt(size) > max) size -= 1;
+  return size;
 }
 
 // One path for all of them, filled in one go, so there is no seam where two meet.

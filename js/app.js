@@ -3,12 +3,12 @@
 
 import {
   MAX_ENTRANTS, MIN_ENTRANTS, THIRD,
-  byeEntrant, canPlayThird, createBracket, fromLink, hasResults, isBye, isReady,
-  matchEntrants, matchPick, matchScore, matchesIn, parseEntrants, pickWinner,
-  renameEntrant, roundName, roundProgress, runOf, setScore, setThird, setTitle,
-  shuffled, slotEntrant, toLink, winner, withoutRepeats,
+  byeEntrant, canPlayThird, createBracket, fromLink, hasResults, isBye, isFinished, isReady,
+  loserOf, matchEntrants, matchPick, matchScore, matchesIn, ordinal, parseEntrants, pickWinner,
+  placeAt, placings, playOrder, renameEntrant, roundName, roundProgress, runOf, setScore, setThird,
+  setTitle, shuffled, slotEntrant, toLink, winner, withoutRepeats,
 } from './bracket.js';
-import { CROWN, TEXT, layoutSheet, pathOf, sheetInk } from './layout.js';
+import { CROWN, FIRST, NAME, TAB, TEXT, fitSize, layoutSheet, pathOf, sheetInk } from './layout.js';
 import { sheetImage, svgPages, textWidth } from './draw.js';
 import * as store from './store.js';
 
@@ -51,7 +51,7 @@ let splitChoice = null;
 let zoom = 1;
 let zoomMode = 'auto'; // 'auto' picks a readable size, 'fit' shows it all, 'free' is by hand
 let presenting = false;
-let round = 0; // the open tab in the rounds view
+let round = 0; // the open tab in the rounds view: a round, THIRD, or the winner's
 
 let sides = new Map(); // key -> the elements of one name on screen
 let current = null; // key of the name that holds the keyboard focus
@@ -118,7 +118,7 @@ function updateSetup() {
   $('third').disabled = n > 0 && !canPlayThird(n);
   $('third-help').textContent = n > 0 && !canPlayThird(n)
     ? 'Needs at least 4 names'
-    : 'The two losing semi-finalists meet';
+    : 'Otherwise the losing semi-finalists share it';
 
   const note = $('list-note');
   note.replaceChildren();
@@ -212,11 +212,11 @@ function open(b, id) {
 }
 
 function firstOpenRound(b) {
-  for (let r = 0; r < b.picks.length; r += 1) {
+  const open = playOrder(b).find((r) => {
     const { total, played } = roundProgress(b, r);
-    if (played < total) return r;
-  }
-  return b.picks.length;
+    return played < total;
+  });
+  return open ?? b.picks.length;
 }
 
 let warned = false;
@@ -269,6 +269,27 @@ function choose(key, pointer) {
   const now = winner(next);
   if (now !== null && had === null && pointer) sweep();
   if (cleared) toast(`${plural(cleared, 'later result')} taken back too.`, { label: 'Undo', run: undo });
+  else if (now !== null && had === null && !isFinished(next) && !thirdInSight()) toast('The third place match is still to play.', { label: 'Go there', run: goToThird });
+}
+
+// In the rounds view the button under the final leads there.
+function thirdInSight() {
+  if (view() === 'rounds') return true;
+  const box = sides.get(keyOf(THIRD, 1)).box.getBoundingClientRect();
+  const area = stage.getBoundingClientRect();
+  return box.left >= area.left && box.right <= area.right && box.top >= area.top && box.bottom <= area.bottom;
+}
+
+function goToThird() {
+  if (view() === 'rounds') openRound(THIRD, { focus: true });
+  else jumpTo(THIRD);
+}
+
+// Only the button on the menu asks for this, so a lost result has to be said.
+function toggleThird() {
+  const lost = bracket.thirdPick !== null;
+  commit(setThird(bracket, !bracket.third));
+  if (lost) toast('The third place result is taken back too.', { label: 'Undo', run: undo });
 }
 
 // ---------- one name on the sheet ----------
@@ -282,8 +303,9 @@ function makeSide(r, m, side) {
   const label = el('span', { class: 'who', dir: 'auto' });
   const btn = el('button', { type: 'button', class: 'name', tabIndex: -1 }, seed, ' ', label);
   const score = el('input', { type: 'text', class: 'score', inputmode: 'numeric', maxlength: '6', autocomplete: 'off', placeholder: '–', tabIndex: -1 });
-  const box = el('div', { class: 'side', 'data-key': key }, btn, score);
-  const s = { key, r, m, i, side, box, btn, seed, label, score, entrant: undefined };
+  const place = el('span', { class: 'place', 'aria-hidden': 'true' });
+  const box = el('div', { class: 'side', 'data-key': key }, btn, place, score);
+  const s = { key, r, m, i, side, box, btn, place, seed, label, score, entrant: undefined };
   sides.set(key, s);
   return s;
 }
@@ -294,11 +316,22 @@ function entrantAt(b, s) {
 
 // Who could still turn up in an empty slot, when that is a short answer.
 function waitingFor(b, s) {
-  if (s.r === THIRD) return 'Losing semi-finalist';
+  if (s.r === THIRD) return loserOf(s.side);
   if (s.r === 0) return '';
   const [x, y] = matchEntrants(b, s.r - 1, s.i);
   return x !== null && y !== null ? `${b.names[x]} or ${b.names[y]}` : 'To be decided';
 }
+
+// The place to show on a name. The rounds view has no line for the winner, so
+// there it goes on the winner's side of the final.
+function placeOn(b, s) {
+  if (view() === 'rounds' && s.r === b.picks.length - 1 && matchPick(b, s.r, s.m) === s.side) return 1;
+  return placeAt(b, s.r, s.i);
+}
+const PLACES = ['', 'first', 'second', 'third', 'fourth'];
+const placeSpoken = (b, place) => `${place === 3 && !b.third && canPlayThird(b.names.length) ? 'joint ' : ''}${PLACES[place]} place`;
+
+const appear = (node) => node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
 
 function paintSide(b, s) {
   const entrant = entrantAt(b, s);
@@ -322,11 +355,28 @@ function paintSide(b, s) {
   s.box.classList.toggle('bye', bye);
   s.seed.textContent = seeded ? String(entrant + 1) : '';
   s.seed.hidden = !seeded;
-  s.label.textContent = entrant === null ? (view() === 'rounds' ? waitingFor(b, s) : '') : name;
+  const place = bye ? null : placeOn(b, s);
+  if (s.placed === null && place !== null && !calm.matches) {
+    appear(s.place);
+    const tab = view() === 'sheet' ? ink[place === 2 ? 'second' : 'third'] : null;
+    if (tab?.getAttribute('d') === '') appear(tab);
+  }
+  s.placed = place;
+  s.box.classList.toggle('placed', place !== null);
+  s.box.dataset.place = place ?? '';
+  s.place.textContent = place === null ? '' : ordinal(place);
+  // A sheet is mostly empty slots, so it only says who is coming where the lines do not.
+  s.label.textContent = entrant === null ? (view() === 'rounds' || s.r === THIRD ? waitingFor(b, s) : '') : name;
+  if (view() === 'sheet') {
+    // The tab takes room from the name, which gets smaller before it is cut.
+    const room = s.width - TAB - 10 - 43 - (seeded ? 23 : 0);
+    const size = place === null ? NAME : fitSize((z) => textWidth(name, z, 600), NAME, 12, room);
+    s.label.style.fontSize = size === NAME ? '' : `${size / NAME}em`;
+  }
   s.btn.title = name;
   s.btn.setAttribute('aria-pressed', String(won));
   s.btn.setAttribute('aria-disabled', String(!ready));
-  s.btn.setAttribute('aria-label', entrant === null ? `Empty. ${waitingFor(b, s)}` : `${seeded ? `${entrant + 1} ` : ''}${name}${bye ? ', bye to round 2' : ''}`);
+  s.btn.setAttribute('aria-label', entrant === null ? `Empty. ${waitingFor(b, s)}` : `${seeded ? `${entrant + 1} ` : ''}${name}${bye ? ', bye to round 2' : ''}${place === null ? '' : `, ${placeSpoken(b, place)}`}`);
 
   const pair = matchScore(b, s.r, s.m);
   s.score.hidden = !ready || bye || !bracket;
@@ -384,7 +434,10 @@ function pickCurrent() {
 function columnWidth(b) {
   let w = 0;
   for (const n of b.names) w = Math.max(w, textWidth(n, 15, 600));
-  return Math.round(Math.min(250, Math.max(144, w + 20 + (b.seeded ? 22 : 0) + 40)));
+  // The 22 is for the seed, or the better part of a place further on. In a draw
+  // that opens with the semi-finals one line can carry both.
+  const both = b.picks.length === 2 && b.seeded && !b.third ? TAB : 0;
+  return Math.round(Math.min(250, Math.max(144 - both, w + 20 + 22 + 40)) + both);
 }
 
 const PADX = 28;
@@ -455,8 +508,8 @@ function buildSheet(b) {
     return groups.get(k);
   };
 
-  ink = Object.fromEntries(['line', 'won', 'mark', 'marked'].map((part) => [part, svgEl('path', { class: part })]));
-  lines.append(svgEl('svg', { class: 'ink', 'aria-hidden': 'true' }, ink.line, ink.won, svgEl('g', { class: 'route' }, ink.mark, ink.marked)));
+  ink = Object.fromEntries(['line', 'won', 'second', 'third', 'mark', 'marked'].map((part) => [part, svgEl('path', { class: part })]));
+  lines.append(svgEl('svg', { class: 'ink', 'aria-hidden': 'true' }, ink.line, ink.won, ink.second, ink.third, svgEl('g', { class: 'route' }, ink.mark, ink.marked)));
 
   const place = (s, x, y, w, mirror) => {
     s.box.style.left = em(x);
@@ -465,26 +518,26 @@ function buildSheet(b) {
     s.box.style.height = em(TEXT);
     s.box.classList.toggle('mirror', mirror);
   };
-  for (const p of [...layout.slots].sort((x, y) => x.r - y.r || x.i - y.i)) {
+  // In the order of play, for the Tab key and for who listens to the page.
+  const t = layout.third;
+  const all = [...layout.slots, ...(t ? [t.y1, t.y2].map((y, side) => ({ ...t, y, m: 0, i: side, side })) : [])];
+  const order = playOrder(b);
+  for (const p of all.sort((x, y) => order.indexOf(x.r) - order.indexOf(y.r) || x.i - y.i)) {
     const s = makeSide(p.r, p.m, p.side);
+    s.width = p.w;
     s.box.style.setProperty('--r', p.r);
-    place(s, p.x, p.y, p.w, p.mirror);
+    place(s, p.x, p.y, p.w, Boolean(p.mirror));
     group(p.r, p.m).append(s.box);
   }
-  if (layout.third) {
-    const t = layout.third;
-    const label = el('div', { class: 'third-label', 'aria-hidden': 'true' }, el('span', {}, 'Third place'));
+  if (t) {
+    const label = el('div', { class: `third-label${t.centred ? ' centred' : ''}`, 'aria-hidden': 'true' }, el('span', {}, 'Third place'));
     label.style.left = em(t.x);
+    label.style.width = em(t.w);
     label.style.top = em(t.labelY - 16);
     lines.append(label);
-    [t.y1, t.y2].forEach((y, side) => {
-      const s = makeSide(THIRD, 0, side);
-      place(s, t.x, y, t.w, false);
-      group(THIRD, 0).append(s.box);
-    });
   }
   const w = layout.winner;
-  const champ = el('div', { class: `winner${w.centred ? ' centred' : ''}` }, el('span', { class: 'sr' }, 'Winner: '), el('span', { class: 'who', dir: 'auto' }));
+  const champ = el('div', { class: `winner${w.centred ? ' centred' : ''}` }, el('span', { class: 'sr' }, 'First place: '), el('span', { class: 'first', 'aria-hidden': 'true' }), el('span', { class: 'who', dir: 'auto' }));
   champ.style.left = em(w.x);
   champ.style.top = em(w.y - CROWN);
   champ.style.width = em(w.w);
@@ -508,9 +561,8 @@ function paintSheet(b) {
   label.textContent = name;
   label.title = name;
   // A long winner shrinks to fit the line before it gets cut.
-  let size = 24;
-  while (size > 15 && textWidth(name, size, 600) > layout.winner.w - 24) size -= 1;
-  label.style.fontSize = em(size);
+  label.style.fontSize = em(fitSize((z) => textWidth(name, z, 600), 24, NAME, layout.winner.w - 24 - FIRST));
+  champ.querySelector('.first').textContent = who === null ? '' : ordinal(1);
 }
 
 function applyZoom(z, { keep = true } = {}) {
@@ -553,7 +605,7 @@ function showSide(key, { focus = true } = {}) {
 
 function jumpTo(r) {
   const inRound = [...sides.values()].filter((s) => s.r === r);
-  const next = inRound.find((s) => isReady(bracket, s.r, s.m) && !isBye(bracket, r, s.m) && matchPick(bracket, r, s.m) === null);
+  const next = inRound.find((s) => isReady(bracket, s.r, s.m) && !(r !== THIRD && isBye(bracket, r, s.m)) && matchPick(bracket, r, s.m) === null);
   const target = next ?? inRound[0];
   if (target) showSide(target.key);
 }
@@ -581,16 +633,16 @@ function buildRounds(b) {
   sheet = null;
   layout = null;
   const rounds = b.picks.length;
-  round = Math.min(round, rounds);
 
   const tabs = $('tabs');
   const at = tabs.scrollLeft;
-  tabs.replaceChildren(...Array.from({ length: rounds + 1 }, (_, r) => {
+  tabs.replaceChildren(...[...playOrder(b), rounds].map((r) => {
     const btn = el('button', { type: 'button', 'data-round': String(r) }, el('span', {}, roundName(r, rounds)), el('small', {}));
     if (r === round) btn.setAttribute('aria-current', 'true');
     return btn;
   }));
   tabs.scrollLeft = at;
+  tabs.querySelector('[aria-current]').scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
 
   const page = el('div', { class: 'rounds' });
   if (round === rounds) {
@@ -602,14 +654,14 @@ function buildRounds(b) {
       const y = makeSide(r, m, 1);
       x.box.append(el('i', { class: 'arm down' }));
       y.box.append(el('i', { class: 'arm up' }));
-      list.append(el('div', { class: 'match', role: 'group', 'aria-label': title }, ...(r === THIRD ? [el('h3', {}, 'Third place')] : []), x.box, y.box));
+      list.append(el('div', { class: 'match', role: 'group', 'aria-label': title }, x.box, y.box));
     };
     const byes = [];
-    for (let m = 0; m < matchesIn(b, round); m += 1) {
+    if (round === THIRD) add(THIRD, 0, 'Third place match');
+    else for (let m = 0; m < matchesIn(b, round); m += 1) {
       if (isBye(b, round, m)) byes.push(byeEntrant(b, m));
       else add(round, m, `${roundName(round, rounds)}, match ${m + 1}`);
     }
-    if (round === rounds - 1 && b.third) add(THIRD, 0, 'Third place match');
     page.append(list);
     if (byes.length) {
       page.append(el('p', { class: 'byes' }, el('b', {}, 'Straight to round 2: '), el('span', { class: 'bye-names' })));
@@ -624,9 +676,9 @@ function paintRounds(b) {
   const rounds = b.picks.length;
   for (const s of sides.values()) paintSide(b, s);
   for (const btn of $('tabs').children) {
-    const r = Number(btn.dataset.round);
+    const r = roundOf(btn.dataset.round);
     const small = btn.querySelector('small');
-    if (r < rounds) {
+    if (r !== rounds) {
       const { total, played } = roundProgress(b, r);
       small.textContent = `${played}/${total}`;
     } else {
@@ -642,14 +694,25 @@ function paintRounds(b) {
   if (next) {
     const { total, played } = roundProgress(b, round);
     next.hidden = played < total;
-    next.textContent = `Go to ${round + 1 === rounds ? 'the winner' : lower(roundName(round + 1, rounds))}`;
-    next.onclick = () => openRound(round + 1, { focus: true });
+    const to = roundAfter(b, round);
+    next.textContent = `Go to ${lower(roundName(to, rounds))}`;
+    next.onclick = () => openRound(to, { focus: true });
   }
   const finish = page.querySelector('.finish');
   if (finish) paintFinish(b, finish);
 }
 
-const lower = (s) => (s === 'Final' ? 'the final' : /^Round/.test(s) ? s.toLowerCase() : `the ${s.toLowerCase()}`);
+const roundOf = (value) => (value === THIRD ? THIRD : Number(value));
+const lower = (s) => (/^Round/.test(s) ? s.toLowerCase() : `the ${s.toLowerCase()}${s === 'Third place' ? ' match' : ''}`);
+
+// Where the button under a finished round leads. Not to the winner while the
+// third place match is open, and past the final when that is already played.
+function roundAfter(b, r) {
+  const order = playOrder(b);
+  const next = order[order.indexOf(r) + 1] ?? b.picks.length;
+  if (next === b.picks.length - 1 && r === THIRD && winner(b) !== null) return b.picks.length;
+  return next === b.picks.length && !isFinished(b) ? THIRD : next;
+}
 
 function paintFinish(b, box) {
   const who = winner(b);
@@ -661,15 +724,15 @@ function paintFinish(b, box) {
     const score = step.score[0] || step.score[1] ? `${step.score[0] || '–'} : ${step.score[1] || '–'}` : '';
     list.append(el('li', {}, el('span', { class: 'when' }, roundName(step.round, rounds)), el('span', { class: 'what', dir: 'auto' }, text), el('span', { class: 'how' }, score)));
   }
-  box.replaceChildren(
-    el('p', { class: 'finish-label' }, b.title ? `Winner of ${b.title}` : 'Winner'),
-    el('p', { class: 'champion' }, el('span', { dir: 'auto' }, b.names[who])),
-    list,
-  );
-  if (b.thirdPick !== null) {
-    const e = matchEntrants(b, THIRD)[b.thirdPick];
-    box.append(el('p', { class: 'finish-label' }, `Third place: ${b.names[e]}`));
+  const places = el('ol', { class: 'places' }, ...placings(b).map(({ place, entrant, joint }) => el('li', { 'data-place': String(place) },
+    el('span', { class: 'place' }, el('span', { class: 'sr' }, joint ? 'Joint ' : ''), ordinal(place)),
+    el('span', { class: 'who', dir: 'auto' }, el('span', {}, b.names[entrant])))));
+  if (!isFinished(b)) {
+    const go = el('button', { type: 'button', class: 'link' }, 'Still to play');
+    go.addEventListener('click', goToThird);
+    places.append(el('li', { 'data-place': '3', class: 'open' }, el('span', { class: 'place' }, ordinal(3)), go));
   }
+  box.replaceChildren(places, el('h2', {}, `${b.names[who]}'s matches`), list);
 }
 
 function openRound(r, { focus = false } = {}) {
@@ -696,6 +759,9 @@ function render() {
   $('tabs').hidden = view() !== 'rounds';
   document.title = b?.title ? `${b.title} · Brackets` : 'Brackets, a single elimination bracket maker';
   if (!b) return;
+
+  // Undo can take the third place match away while its tab is open.
+  if (view() === 'rounds' && round !== b.picks.length && !playOrder(b).includes(round)) round = firstOpenRound(b);
 
   // Rebuilding throws away focus and scroll, so only when the shape changes.
   const shape = view() === 'sheet'
@@ -726,19 +792,28 @@ function render() {
   pickCurrent();
   paintMark();
   if (live) paintBar(b);
+  sayPlaces(live ? b : null);
   if (!$('names').hidden) paintNames();
+}
+
+// The places as one sentence, read out when one is decided.
+function sayPlaces(b) {
+  const list = b ? placings(b).map(({ place, entrant, joint }) => `${joint ? 'joint ' : ''}${ordinal(place)} ${b.names[entrant]}`) : [];
+  const open = b && winner(b) !== null && !isFinished(b) ? ' The third place match is still to play.' : '';
+  const text = list.length ? `Places: ${list.join(', ')}.${open}` : '';
+  if ($('places').textContent !== text) $('places').textContent = text;
 }
 
 function paintBar(b) {
   const rounds = b.picks.length;
+  const order = playOrder(b);
   let total = 0;
   let played = 0;
-  for (let r = 0; r < rounds; r += 1) {
+  for (const r of order) {
     const p = roundProgress(b, r);
     total += p.total;
     played += p.played;
   }
-  if (b.third) { total += 1; if (b.thirdPick !== null) played += 1; }
   $('progress').textContent = `${played} of ${plural(total, 'match', 'matches')} played`;
   $('undo').disabled = !past.length;
   $('redo').disabled = !future.length;
@@ -747,8 +822,9 @@ function paintBar(b) {
   $('split').hidden = b.names.length < 5;
   $('split').setAttribute('aria-pressed', String(Boolean(layout?.twoSided)));
   const jump = $('jump');
-  if (jump.options.length !== rounds + 1) {
-    jump.replaceChildren(el('option', { value: '' }, 'Go to'), ...Array.from({ length: rounds }, (_, r) => el('option', { value: String(r) }, roundName(r, rounds))));
+  if (jump.dataset.for !== order.join()) {
+    jump.dataset.for = order.join();
+    jump.replaceChildren(el('option', { value: '' }, 'Go to'), ...order.map((r) => el('option', { value: String(r) }, roundName(r, rounds))));
   }
   jump.value = '';
   const menuThird = $('menu-third');
@@ -855,7 +931,7 @@ function openSaved() {
   const items = store.savedBrackets();
   list.replaceChildren(...items.map(({ id, at, bracket: b }) => {
     const who = winner(b);
-    const state = who !== null ? `won by ${b.names[who]}` : hasResults(b) ? 'in play' : 'not started';
+    const state = who !== null ? `won by ${b.names[who]}${isFinished(b) ? '' : ', third place to play'}` : hasResults(b) ? 'in play' : 'not started';
     const openBtn = el('button', { type: 'button', class: 'saved-open' },
       el('b', { dir: 'auto' }, b.title || `${b.names[0]}, ${b.names[1]}${b.names.length > 2 ? ` and ${b.names.length - 2} more` : ''}`),
       el('small', {}, `${plural(b.names.length, 'entrant')}, ${state}. ${new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`));
@@ -956,10 +1032,21 @@ function neighbour(s, key) {
   const all = [...sides.values()];
   if (key === 'ArrowUp' || key === 'ArrowDown') {
     const d = key === 'ArrowUp' ? -1 : 1;
-    const column = view() === 'rounds' ? all : all.filter((x) => (s.r === THIRD || s.r === bracket.picks.length - 1 ? x.r === s.r || x.r === THIRD || x.r === bracket.picks.length - 1 : x.r === s.r));
-    return row(column, d);
+    if (view() === 'rounds') return row(all, d);
+    // The third place match stands under the final, though it comes before it.
+    const last = bracket.picks.length - 1;
+    const column = (r) => all.filter((x) => x.r === r);
+    return row(s.r === last || s.r === THIRD ? [...column(last), ...column(THIRD)] : column(s.r), d);
   }
-  if (view() === 'rounds' || s.r === THIRD) return undefined;
+  if (view() === 'rounds') return undefined;
+  if (s.r === THIRD) {
+    // Back to where this player lost, or will.
+    const from = layout.twoSided ? Number(key === 'ArrowRight') : s.side;
+    if (key === 'ArrowRight' && !layout.twoSided) return undefined;
+    const semis = bracket.picks.length - 2;
+    const pick = matchPick(bracket, semis, from);
+    return keyOf(semis, 2 * from + (pick === null ? 0 : 1 - pick));
+  }
   const inwards = (key === 'ArrowRight') !== s.box.classList.contains('mirror');
   if (inwards) {
     if (s.r === bracket.picks.length - 1) return layout.twoSided ? keyOf(s.r, 1 - s.i) : undefined;
@@ -1046,7 +1133,7 @@ stage.addEventListener('pointerdown', (e) => {
 
 $('undo').addEventListener('click', undo);
 $('redo').addEventListener('click', redo);
-$('jump').addEventListener('change', (e) => { if (e.target.value !== '') jumpTo(Number(e.target.value)); e.target.value = ''; });
+$('jump').addEventListener('change', (e) => { if (e.target.value !== '') jumpTo(roundOf(e.target.value)); e.target.value = ''; });
 $('split').addEventListener('click', () => { splitChoice = !layout.twoSided; zoomMode = 'auto'; render(); });
 $('view-sheet').addEventListener('click', () => { viewChoice = 'sheet'; render(); });
 $('view-rounds').addEventListener('click', () => { viewChoice = 'rounds'; round = firstOpenRound(bracket); render(); });
@@ -1056,7 +1143,7 @@ $('zoom-fit').addEventListener('click', zoomFit);
 $('full').addEventListener('click', () => present(true));
 $('full-exit').addEventListener('click', () => present(false));
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) present(false); });
-$('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) openRound(Number(b.dataset.round), { focus: true }); });
+$('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) openRound(roundOf(b.dataset.round), { focus: true }); });
 
 $('names-open').addEventListener('click', () => ($('names').hidden ? openNames() : closeNames()));
 $('names-close').addEventListener('click', () => closeNames());
@@ -1085,7 +1172,7 @@ const actions = {
   new: () => { openSetup(null); $('list').focus(); },
   again: () => { openSetup({ title: bracket.title, text: bracket.names.join('\n'), random: true, third: bracket.third, seed: Math.floor(Math.random() * 1e9) }); $('list').focus(); },
   saved: openSaved,
-  third: () => commit(setThird(bracket, !bracket.third)),
+  third: toggleThird,
   image: saveImage,
   print: () => window.print(),
   full: () => present(true),
