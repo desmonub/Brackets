@@ -1,3 +1,10 @@
+<p align="center"><picture>
+  <source media="(max-width: 600px)" srcset="docs/header-phone.svg">
+  <img src="docs/header.svg" width="960" alt="Brackets. A yellow marker follows one name through a tournament draw to the end.">
+</picture></p>
+
+I'm not working on this anymore. It works, and the page stays up.
+
 # Brackets
 
 A bracket maker for single elimination tournaments of 2 to 128 names. Office table tennis, a games night, a vote on the best song: paste the names, start, and click the winners through.
