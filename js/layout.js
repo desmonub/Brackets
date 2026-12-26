@@ -4,11 +4,14 @@
 // The sheet is the paper kind: a name sits on a line, the two lines of a match
 // are joined on the right, and the winner's line carries on from the join.
 
-import { THIRD, isBye, roundName, slotEntrant, slotsIn } from './bracket.js';
+import { THIRD, isBye, matchEntrants, matchPick, roundName, slotEntrant, slotsIn, winner } from './bracket.js';
 
 export const ROW = 34; // from one name to the other in a match
 export const GAP = 14; // extra air between two matches
 export const TEXT = 28; // height of the name standing on its line
+const MARK = 26; // height of the marker over a name
+export const CROWN = MARK + ROW / 2; // the winner is written larger; this lines up with the marker of a two-name final
+const STRIP = 7; // and its width where it runs from one round to the next
 const TOP = 12;
 
 // opts.colW   width of one round
@@ -119,6 +122,83 @@ export function layoutSheet(b, { colW = 190, split = false, part = null, from = 
     third,
   };
 }
+
+// The lines and the marker, as boxes [left, top, right, bottom], for whoever
+// draws them. Everything hangs off the same edge: a line stands on its y, the
+// upright of a match starts where the next column starts, and the marker's sides
+// are the lines' sides. So corners close, and the route is one shape.
+//
+// opts.route  the entrant whose route gets the marker
+// opts.zoom   scale of the drawing
+// opts.step   size of one screen pixel, so that no edge falls between two
+// opts.under  keep the lines the marker covers, for while it is being drawn.
+//             Otherwise they are left out: on paper they would show at its edge.
+export function sheetInk(b, layout, { route = null, zoom = 1, step = 0, under = false } = {}) {
+  const snap = (v) => (step ? Math.round(v / step) * step : v);
+  const at = (v) => snap(v * zoom);
+  const thin = Math.max(step, snap(Math.max(1, zoom)));
+  const thick = Math.max(thin + step, snap(Math.max(2, 2.7 * zoom)));
+  const strip = Math.max(thick + step, at(STRIP));
+
+  const ink = { line: [], won: [], mark: [], marked: [] };
+  const box = (list, x1, y1, x2, y2) => list.push([Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]);
+
+  const slot = ({ x, w, y, joinY, mirror = false }, entrant, won, { rises = false, armWon = won, meets = 0 } = {}) => {
+    const [from, to] = mirror ? [at(x + w), at(x)] : [at(x), at(x + w)];
+    const dir = mirror ? -1 : 1;
+    const base = at(y);
+    const join = joinY === null || joinY === y ? null : at(joinY);
+    const line = won ? thick : thin;
+    const arm = armWon ? thick : thin;
+    const onRoute = entrant !== null && entrant === route;
+    if (under || !onRoute) {
+      box(won ? ink.won : ink.line, from, base - line, to + dir * (join === null ? thin : arm), base);
+      if (join !== null && join < base) box(armWon ? ink.won : ink.line, to, meets ? join : join - thin, to + dir * arm, base);
+      else if (join !== null && at(joinY - meets) > base) box(armWon ? ink.won : ink.line, to, base - thin, to + dir * arm, at(joinY - meets));
+    }
+
+    if (!onRoute) return;
+    const goesOn = armWon && join !== null;
+    const edge = to + dir * (goesOn ? strip : thin);
+    box(ink.mark, from, at(y - MARK), edge, base);
+    if (goesOn) box(ink.mark, to, base, edge, join);
+    // The route's own line keeps to the underside of the marker all the way.
+    const climbs = goesOn && join < base;
+    box(ink.marked, rises ? from + dir * (strip - thick) : from, base - line, climbs ? edge : to + dir * (goesOn ? thick : thin), base);
+    if (climbs) box(ink.marked, edge - dir * thick, join - thin, edge, base);
+    else if (goesOn) box(ink.marked, to, base - thick, to + dir * thick, join);
+  };
+
+  // Did the one standing here come up from the lower half of the match before?
+  const first = layout.cols[0].r;
+  const rose = (r, i) => r > first && !isBye(b, r - 1, i) && matchPick(b, r - 1, i) === 1;
+  // How high the marker stands where this arm meets it, if it does.
+  const marks = (r, i) => (under || route === null || slotEntrant(b, r, i) !== route ? 0 : r === b.picks.length ? CROWN : MARK);
+  for (const s of layout.slots) {
+    const pick = s.r < b.picks.length ? matchPick(b, s.r, s.m) : null;
+    slot(s, slotEntrant(b, s.r, s.i), pick !== null && pick === s.side, { rises: rose(s.r, s.i), meets: marks(s.r + 1, s.m) });
+  }
+  const w = layout.winner;
+  if (w) {
+    const who = winner(b);
+    const [x1, x2, y] = [at(w.x), at(w.x + w.w), at(w.y)];
+    const onRoute = who !== null && who === route;
+    if (under || !onRoute) box(who === null ? ink.line : ink.won, x1, y - (who === null ? thin : thick), x2, y);
+    if (onRoute) {
+      box(ink.marked, x1 + (!w.centred && rose(b.picks.length, 0) ? strip - thick : 0), y - thick, x2, y);
+      box(ink.mark, x1, at(w.y - CROWN), x2, y);
+    }
+  }
+  const t = layout.third;
+  if (t) {
+    const pair = matchEntrants(b, THIRD);
+    [t.y1, t.y2].forEach((y, side) => slot({ x: t.x, w: t.w, y, joinY: (t.y1 + t.y2) / 2 }, pair[side], b.thirdPick === side, { armWon: false }));
+  }
+  return ink;
+}
+
+// One path for all of them, filled in one go, so there is no seam where two meet.
+export const pathOf = (boxes) => boxes.map(([x1, y1, x2, y2]) => `M${x1} ${y1}H${x2}V${y2}H${x1}Z`).join('');
 
 // Pages for the printer. One landscape page holds 32 names before the type gets
 // too small to read on a wall, so a larger draw is cut into sections of sixteen

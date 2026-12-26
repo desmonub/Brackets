@@ -3,7 +3,7 @@
 // the printer and on a canvas for a saved image.
 
 import { THIRD, matchEntrants, matchPick, matchScore, slotEntrant, winner } from './bracket.js';
-import { TEXT, layoutSheet, printPages } from './layout.js';
+import { layoutSheet, pathOf, printPages, sheetInk } from './layout.js';
 
 export const FAMILY = "'Encode Sans', 'Segoe UI', system-ui, sans-serif";
 const PAD = 36;
@@ -31,18 +31,17 @@ function fit(text, size, weight, max) {
 
 // ---------- the drawing, as a list of marks ----------
 
-function sheetMarks(b, layout, theme, { label = '' } = {}) {
+function sheetMarks(b, layout, theme, { label = '', step = 0 } = {}) {
   const marks = [];
-  const line = (x1, y1, x2, y2, heavy, marked) => marks.push({
-    kind: 'line', x1, y1, x2, y2,
-    w: heavy ? 2.6 : 1,
-    color: marked ? theme.markLine : heavy ? theme.ink : theme.line,
-    top: marked ? 2 : heavy ? 1 : 0,
-  });
   const text = (s, x, y, size, { weight = 400, color = theme.ink, anchor = 'start', max = Infinity } = {}) => {
     if (s) marks.push({ kind: 'text', s: fit(s, size, weight, max), x, y, size, weight, color, anchor });
   };
   const champion = winner(b);
+  // Light rules first, then the heavy ones, then the winner's route, then names.
+  const ink = sheetInk(b, layout, { route: champion, step });
+  for (const [part, color] of [['line', theme.line], ['won', theme.ink], ['mark', theme.mark], ['marked', theme.markLine]]) {
+    if (ink[part].length) marks.push({ kind: 'path', d: pathOf(ink[part]), color });
+  }
 
   if (b.title || label) {
     const w = label ? textWidth(label, 15) + 24 : 0;
@@ -77,16 +76,7 @@ function sheetMarks(b, layout, theme, { label = '' } = {}) {
     const isMatch = s.r < b.picks.length;
     const pick = isMatch ? matchPick(b, s.r, s.m) : null;
     const won = pick === null ? null : pick === s.side;
-    const heavy = Boolean(won);
     const marked = entrant !== null && entrant === champion;
-    if (marked) {
-      marks.push({ kind: 'rect', x: s.x, y: s.y - TEXT + 4, w: s.w, h: TEXT - 4, color: theme.mark });
-    }
-    line(s.x, s.y, s.x + s.w, s.y, heavy, marked && heavy);
-    if (s.joinY !== null && s.joinY !== s.y) {
-      const x = s.mirror ? s.x : s.x + s.w;
-      line(x, s.y, x, s.joinY, heavy, marked && heavy);
-    }
     if (entrant !== null) {
       name(entrant, s.x, s.y, s.w, {
         mirror: s.mirror,
@@ -100,15 +90,11 @@ function sheetMarks(b, layout, theme, { label = '' } = {}) {
   }
 
   const w = layout.winner;
-  if (w) {
-    line(w.x, w.y, w.x + w.w, w.y, champion !== null, champion !== null);
-    if (champion !== null) {
-      const at = w.centred ? w.x + w.w / 2 : w.x + 12;
-      marks.push({ kind: 'rect', x: w.x, y: w.y - 40, w: w.w, h: 40, color: theme.mark });
-      let size = 24;
-      while (size > 15 && textWidth(b.names[champion], size, 600) > w.w - 24) size -= 1;
-      text(b.names[champion], at, w.y - 12, size, { weight: 600, color: theme.markInk, anchor: w.centred ? 'middle' : 'start', max: w.w - 24 });
-    }
+  if (w && champion !== null) {
+    const at = w.centred ? w.x + w.w / 2 : w.x + 10;
+    let size = 24;
+    while (size > 15 && textWidth(b.names[champion], size, 600) > w.w - 24) size -= 1;
+    text(b.names[champion], at, w.y - 14, size, { weight: 600, color: theme.markInk, anchor: w.centred ? 'middle' : 'start', max: w.w - 24 });
   }
 
   const t = layout.third;
@@ -118,14 +104,10 @@ function sheetMarks(b, layout, theme, { label = '' } = {}) {
       const y = side ? t.y2 : t.y1;
       const entrant = matchEntrants(b, THIRD)[side];
       const won = b.thirdPick === null ? null : b.thirdPick === side;
-      line(t.x, y, t.x + t.w, y, Boolean(won));
       if (entrant !== null) name(entrant, t.x, y, t.w, { won, score: matchScore(b, THIRD)[side] });
     });
-    line(t.x + t.w, t.y1, t.x + t.w, t.y2, false);
   }
-  // Light rules first, then the heavy ones, then the winner's route, then names.
-  const level = (m) => (m.kind === 'line' ? m.top : m.kind === 'rect' ? 1.5 : 3);
-  return marks.sort((x, y) => level(x) - level(y));
+  return marks;
 }
 
 // ---------- paper ----------
@@ -145,8 +127,7 @@ export function svgPages(b, colW) {
     const h = layout.height + HEAD + PAD;
     const svg = node('svg', { viewBox: `${-PAD} ${-HEAD} ${w} ${h}`, preserveAspectRatio: 'xMinYMin meet', role: 'img' });
     for (const m of sheetMarks(b, layout, PAPER, { label })) {
-      if (m.kind === 'rect') svg.append(node('rect', { x: m.x, y: m.y, width: m.w, height: m.h, fill: m.color }));
-      if (m.kind === 'line') svg.append(node('line', { x1: m.x1, y1: m.y1, x2: m.x2, y2: m.y2, stroke: m.color, 'stroke-width': m.w, 'stroke-linecap': 'square' }));
+      if (m.kind === 'path') svg.append(node('path', { d: m.d, fill: m.color }));
       if (m.kind === 'text') {
         const t = node('text', { x: m.x, y: m.y, fill: m.color, 'font-size': m.size, 'font-weight': m.weight, 'text-anchor': m.anchor });
         t.textContent = m.s;
@@ -175,19 +156,11 @@ export async function sheetImage(b, { colW, split, theme }) {
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.scale(scale, scale);
-  ctx.translate(PAD, HEAD);
-  ctx.lineCap = 'square';
-  for (const m of sheetMarks(b, layout, theme)) {
-    if (m.kind === 'rect') {
+  ctx.translate(Math.round(PAD * scale) / scale, Math.round(HEAD * scale) / scale);
+  for (const m of sheetMarks(b, layout, theme, { step: 1 / scale })) {
+    if (m.kind === 'path') {
       ctx.fillStyle = m.color;
-      ctx.fillRect(m.x, m.y, m.w, m.h);
-    } else if (m.kind === 'line') {
-      ctx.strokeStyle = m.color;
-      ctx.lineWidth = m.w;
-      ctx.beginPath();
-      ctx.moveTo(m.x1, m.y1);
-      ctx.lineTo(m.x2, m.y2);
-      ctx.stroke();
+      ctx.fill(new Path2D(m.d));
     } else {
       ctx.font = fontOf(m.size, m.weight);
       if ('fontStretch' in ctx) ctx.fontStretch = 'semi-condensed';

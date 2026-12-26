@@ -8,7 +8,7 @@ import {
   renameEntrant, roundName, roundProgress, runOf, setScore, setThird, setTitle,
   shuffled, slotEntrant, toLink, winner, withoutRepeats,
 } from './bracket.js';
-import { TEXT, layoutSheet } from './layout.js';
+import { CROWN, TEXT, layoutSheet, pathOf, sheetInk } from './layout.js';
 import { sheetImage, svgPages, textWidth } from './draw.js';
 import * as store from './store.js';
 
@@ -20,6 +20,12 @@ const el = (tag, props = {}, ...kids) => {
     else if (k in node && typeof v !== 'string') node[k] = v;
     else node.setAttribute(k, v);
   }
+  node.append(...kids);
+  return node;
+};
+const svgEl = (tag, props, ...kids) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(props)) node.setAttribute(k, v);
   node.append(...kids);
   return node;
 };
@@ -52,6 +58,7 @@ let current = null; // key of the name that holds the keyboard focus
 let marked = null; // entrant whose route is highlighted
 let layout = null;
 let sheet = null;
+let ink = null; // the drawn lines of the sheet, by layer
 
 const shown = () => bracket ?? preview?.bracket ?? null;
 const view = () => (bracket && !presenting ? viewChoice ?? (narrow.matches ? 'rounds' : 'sheet') : 'sheet');
@@ -275,9 +282,8 @@ function makeSide(r, m, side) {
   const label = el('span', { class: 'who', dir: 'auto' });
   const btn = el('button', { type: 'button', class: 'name', tabIndex: -1 }, seed, ' ', label);
   const score = el('input', { type: 'text', class: 'score', inputmode: 'numeric', maxlength: '6', autocomplete: 'off', placeholder: '–', tabIndex: -1 });
-  const arm = el('i', { class: 'arm' });
-  const box = el('div', { class: 'side', 'data-key': key }, btn, score, arm);
-  const s = { key, r, m, i, side, box, btn, seed, label, score, arm, entrant: undefined };
+  const box = el('div', { class: 'side', 'data-key': key }, btn, score);
+  const s = { key, r, m, i, side, box, btn, seed, label, score, entrant: undefined };
   sides.set(key, s);
   return s;
 }
@@ -337,6 +343,20 @@ function paintMark() {
   }
   const w = stage.querySelector('.winner');
   if (w) w.classList.toggle('marked', who !== null && who === winner(b));
+  if (view() === 'sheet') paintInk();
+}
+
+// Lines are drawn for this zoom and this screen, so every edge is a whole pixel.
+function paintInk() {
+  const b = shown();
+  const who = bracket ? marked ?? winner(b) : null;
+  const step = 1 / devicePixelRatio;
+  const parts = sheetInk(b, layout, { route: who, zoom, step, under: sheet.classList.contains('sweep') });
+  // Browsers stretch a drawing to the nearest whole pixel, so its size is one already.
+  const svg = ink.line.ownerSVGElement;
+  svg.style.width = `${Math.ceil((layout.width * zoom) / step) * step}px`;
+  svg.style.height = `${Math.ceil((layout.height * zoom) / step) * step}px`;
+  for (const [part, path] of Object.entries(ink)) path.setAttribute('d', pathOf(parts[part]));
 }
 
 function setCurrent(key) {
@@ -435,22 +455,20 @@ function buildSheet(b) {
     return groups.get(k);
   };
 
-  const place = (s, x, y, w, mirror, joinY) => {
+  ink = Object.fromEntries(['line', 'won', 'mark', 'marked'].map((part) => [part, svgEl('path', { class: part })]));
+  lines.append(svgEl('svg', { class: 'ink', 'aria-hidden': 'true' }, ink.line, ink.won, svgEl('g', { class: 'route' }, ink.mark, ink.marked)));
+
+  const place = (s, x, y, w, mirror) => {
     s.box.style.left = em(x);
     s.box.style.top = em(y - TEXT);
     s.box.style.width = em(w);
     s.box.style.height = em(TEXT);
     s.box.classList.toggle('mirror', mirror);
-    if (joinY === null || joinY === y) s.arm.remove();
-    else {
-      s.arm.classList.add(joinY > y ? 'down' : 'up');
-      s.arm.style.height = em(Math.abs(joinY - y));
-    }
   };
   for (const p of [...layout.slots].sort((x, y) => x.r - y.r || x.i - y.i)) {
     const s = makeSide(p.r, p.m, p.side);
     s.box.style.setProperty('--r', p.r);
-    place(s, p.x, p.y, p.w, p.mirror, p.joinY);
+    place(s, p.x, p.y, p.w, p.mirror);
     group(p.r, p.m).append(s.box);
   }
   if (layout.third) {
@@ -459,20 +477,18 @@ function buildSheet(b) {
     label.style.left = em(t.x);
     label.style.top = em(t.labelY - 16);
     lines.append(label);
-    const mid = (t.y1 + t.y2) / 2;
     [t.y1, t.y2].forEach((y, side) => {
       const s = makeSide(THIRD, 0, side);
-      s.box.classList.add('third-side');
-      place(s, t.x, y, t.w, false, mid);
+      place(s, t.x, y, t.w, false);
       group(THIRD, 0).append(s.box);
     });
   }
   const w = layout.winner;
   const champ = el('div', { class: `winner${w.centred ? ' centred' : ''}` }, el('span', { class: 'sr' }, 'Winner: '), el('span', { class: 'who', dir: 'auto' }));
   champ.style.left = em(w.x);
-  champ.style.top = em(w.y - 44);
+  champ.style.top = em(w.y - CROWN);
   champ.style.width = em(w.w);
-  champ.style.height = em(44);
+  champ.style.height = em(CROWN);
   champ.style.setProperty('--r', b.picks.length);
   lines.append(champ);
 
@@ -504,6 +520,7 @@ function applyZoom(z, { keep = true } = {}) {
   const cy = (stage.scrollTop + h / 2) / zoom;
   zoom = next;
   sheet.style.fontSize = `${16 * zoom}px`;
+  paintInk();
   if (keep) stage.scrollTo({ left: cx * zoom - w / 2, top: cy * zoom - h / 2, behavior: 'instant' });
   $('zoom-now').textContent = `${Math.round(zoom * 100)}%`;
 }
@@ -545,8 +562,16 @@ function jumpTo(r) {
 // winner's route from the first round to the last.
 function sweep() {
   if (calm.matches || view() !== 'sheet') return;
+  const side = [...sides.values()].find((s) => s.box.matches('.marked'));
+  sheet.classList.toggle('from-right', side.box.matches('.mirror'));
+  sheet.style.setProperty('--columns', bracket.picks.length + 1.4); // the winner's is wider
   sheet.classList.add('sweep');
-  setTimeout(() => sheet?.classList.remove('sweep'), 1600);
+  paintInk();
+  setTimeout(() => {
+    if (!sheet) return;
+    sheet.classList.remove('sweep');
+    paintInk();
+  }, 1600);
 }
 
 // ---------- round by round ----------
@@ -575,8 +600,8 @@ function buildRounds(b) {
     const add = (r, m, title) => {
       const x = makeSide(r, m, 0);
       const y = makeSide(r, m, 1);
-      x.arm.classList.add('down');
-      y.arm.classList.add('up');
+      x.box.append(el('i', { class: 'arm down' }));
+      y.box.append(el('i', { class: 'arm up' }));
       list.append(el('div', { class: 'match', role: 'group', 'aria-label': title }, ...(r === THIRD ? [el('h3', {}, 'Third place')] : []), x.box, y.box));
     };
     const byes = [];
