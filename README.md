@@ -1,38 +1,59 @@
-# Anime Night Tournament
+# Brackets
 
-A single-elimination tournament bracket generator for organizing anime-themed competitions.
+A bracket maker for single elimination tournaments of 2 to 128 names. Office table tennis, a games night, a vote on the best song: paste the names, start, and click the winners through.
 
-## Features
+**[Open it here](https://desmonub.github.io/Brackets/)**
 
-- **Add Participants**: Enter names for all participants (supports 2-128 participants)
-- **Generate Tournament**: Automatically creates a single-elimination bracket
-- **Interactive Bracket**: Click participant names to advance winners to the next round
-- **Sample Data**: Quick option to load sample participants for testing
-- **Fullscreen Mode**: View the bracket in fullscreen for presentations
-- **Auto-save**: Tournament state is automatically saved to browser storage
+![A finished 13-name bracket with the winner's route marked in yellow](docs/screenshot.png)
 
-## How to Use
+It runs entirely in the browser. There is no account, no server and nothing to install.
 
-1. Enter participant names in the text area (one per line)
-2. Click **Generate Tournament** to create the bracket
-3. Click on participant names to advance them to the next round
-4. The tournament progresses until a winner is crowned
+## Using it
 
-## Requirements
+Type or paste the names, one per line. The bracket next to the list is drawn as you type. Pick a seeded draw, where the first name is the top seed, or a random one, and start.
 
-- Modern web browser with JavaScript enabled
-- No dependencies or installation required
+Click a name to send it to the next round. Click it again to take the result back. If you change an early match after later ones were played, the results that depended on it are cleared, and undo brings them back. Scores are optional and go at the end of each line.
 
-## Live Demo
+When the number of names is not 2, 4, 8, 16 and so on, some of them skip the first round. Those byes go to the top seeds, and nobody can end up without an opponent later on.
 
-Visit the live demo on GitHub Pages: [https://desmonub.github.io/Brackets/]
+Some other things it does:
 
-## Technical Stack
+- shows the draw as one sheet, from two sides, or round by round, which is the default on a phone
+- plays a third place match if you want one
+- lets you fix a misspelt name halfway through without losing results
+- saves by itself in the browser, along with your last 50 brackets
+- puts the whole bracket into a link you can send to someone
+- prints in black on white, and saves as a PDF or an image
+- goes fullscreen for a projector, and has a light version
 
-- HTML5
-- CSS3 (with CSS Variables)
-- Vanilla JavaScript (ES6+)
+The whole thing works from the keyboard. The shortcuts are listed in the menu under Keyboard.
 
-## License
+## Sharing
 
-MIT License - feel free to use this project for any purpose.
+A share link holds the bracket itself after the `#`, and browsers do not send that part to the server. The person who opens it gets their own copy, so results they add do not show up on your side. Send a new link after more matches.
+
+## Running it yourself
+
+It is plain HTML, CSS and JavaScript with no build step. The scripts are ES modules, so the page has to come from a web server; opening the file directly will not work. Any server will do:
+
+```
+git clone https://github.com/desmonub/Brackets.git
+cd Brackets
+python -m http.server 8000
+```
+
+Then open http://localhost:8000.
+
+The tests need Node 22 or newer and nothing else:
+
+```
+node --test
+```
+
+They play a full tournament for every size from 2 to 128 and check the byes, the clearing of results, the share links and the layout.
+
+`js/bracket.js` has the tournament rules and never touches the page. `js/layout.js` works out where each line goes, `js/draw.js` uses that for printing and images, `js/store.js` does the saving, and `js/app.js` is the interface.
+
+## Licence
+
+[MIT](LICENSE). The typeface is [Encode Sans](https://github.com/thundernixon/Encode-Sans), included under the [SIL Open Font License](fonts/OFL.txt).
