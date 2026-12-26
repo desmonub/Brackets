@@ -1,68 +1,190 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="utf-8" />
-  <title>Anime Night Tournament</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <link rel="icon" type="image/png" href="logo.png" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brackets, a single elimination bracket maker</title>
+  <meta name="description" content="Paste 2 to 128 names, get a bracket with the byes in the right places, and click the winners through. Runs in the browser, no account.">
+  <link rel="canonical" href="https://desmonub.github.io/Brackets/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Brackets">
+  <meta property="og:description" content="Paste 2 to 128 names, get a bracket, click the winners through.">
+  <meta property="og:url" content="https://desmonub.github.io/Brackets/">
+  <meta property="og:image" content="https://desmonub.github.io/Brackets/social.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="A finished eight-name bracket with the winner's route marked in yellow">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#161714">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/encode-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css">
+  <script>
+    // Before first paint, so a light sheet does not flash dark.
+    try { document.documentElement.dataset.theme = localStorage.getItem('brackets.theme') === 'light' ? 'light' : 'dark'; } catch (e) {}
+  </script>
+  <script type="module" src="js/app.js"></script>
 </head>
-<body>
-  <header>
-    <div>
-      <h1><span></span> Anime Night Tournament</h1>
-      <div class="sub">Single-elimination • Click to advance winners</div>
+<body data-mode="setup">
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7 4 3.5 7.5 7 11M3.5 7.5H12a4.25 4.25 0 0 1 0 8.5H8"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 20 20"><path d="M13 4l3.5 3.5L13 11m3.5-3.5H8A4.25 4.25 0 0 0 8 16h4"/></symbol>
+    <symbol id="i-more" viewBox="0 0 20 20"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4.5 10h11"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M4.5 10h11M10 4.5v11"/></symbol>
+    <symbol id="i-full" viewBox="0 0 20 20"><path d="M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></symbol>
+    <symbol id="i-names" viewBox="0 0 20 20"><path d="M3.5 5.5h1M3.5 10h1M3.5 14.5h1M8 5.5h8.5M8 10h8.5M8 14.5h8.5"/></symbol>
+    <symbol id="i-share" viewBox="0 0 20 20"><path d="M10 12.5v-9M6.5 6.5 10 3l3.5 3.5M4 10.5v6h12v-6"/></symbol>
+  </svg>
+
+  <a class="skip" href="#stage">Skip to the bracket</a>
+
+  <header class="top">
+    <h1 class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="brand-in" d="M2 6h9v12H2"/><path class="brand-out" d="M11 12h11"/></svg>
+      <span>Brackets</span>
+    </h1>
+    <input id="title" class="title" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Name the tournament" aria-label="Tournament name">
+    <div class="tools">
+      <button id="names-open" class="btn live-only" type="button" aria-expanded="false" aria-controls="names"><svg class="i" aria-hidden="true"><use href="#i-names"/></svg><span class="wide">Entrants</span></button>
+      <button id="share-open" class="btn live-only" type="button"><svg class="i" aria-hidden="true"><use href="#i-share"/></svg><span class="wide">Share</span></button>
+      <button id="menu-open" class="btn icon" type="button" popovertarget="menu" aria-label="Menu"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
     </div>
   </header>
 
+  <p id="full-title" class="full-title"></p>
+
   <main>
-    <section class="panel">
-      <h2>Participants <span class="badge">Add</span></h2>
-      <p>Enter participant names (one per line), then click <strong>Generate Tournament</strong>.</p>
+    <form id="setup" class="panel" aria-labelledby="setup-h">
+      <div class="panel-body">
+        <div class="field-head">
+          <h2 id="setup-h"><label for="list">Entrants</label></h2>
+          <button id="example" class="link" type="button">Fill in an example</button>
+        </div>
+        <p id="list-help" class="help">One per line, 2 to 128. A pasted list is fine.</p>
+        <div class="lined">
+          <div id="gutter" class="gutter" aria-hidden="true"></div>
+          <textarea id="list" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="words" aria-describedby="list-help list-note"></textarea>
+        </div>
+        <div id="list-note" class="note" role="status"></div>
 
-      <label for="playersInput">Names</label>
-      <textarea id="playersInput" placeholder="Participant 1
-Participant 2
-Participant 3
-..."></textarea>
-
-      <div class="hint">• Minimum: 2 participants &nbsp;• Maximum: 128 participants</div>
-
-      <div class="controls">
-        <button class="primary" id="generateBtn">Generate Tournament</button>
-        <button class="secondary" id="sampleBtn">Sample (8)</button>
-        <button class="danger" id="clearBtn">Clear</button>
+        <fieldset>
+          <legend>Draw</legend>
+          <label class="choice"><input type="radio" name="draw" value="seeded" checked><span>Seeded<small>The first name is the top seed</small></span></label>
+          <label class="choice"><input type="radio" name="draw" value="random"><span>Random<small>Names are shuffled</small></span></label>
+          <button id="reshuffle" class="link" type="button" hidden>Shuffle again</button>
+        </fieldset>
+        <label class="choice"><input id="third" type="checkbox"><span>Play for third place<small id="third-help">The two losing semi-finalists meet</small></span></label>
       </div>
+      <div class="panel-foot">
+        <p id="summary" class="summary"></p>
+        <button id="start" class="btn primary" type="submit">Start the bracket</button>
+      </div>
+    </form>
 
-      <div id="error"></div>
+    <section id="names" class="panel" aria-labelledby="names-h" hidden>
+      <div class="panel-body">
+        <div class="field-head">
+          <h2 id="names-h" tabindex="-1">Entrants</h2>
+          <button id="names-close" class="btn icon bare" type="button" aria-label="Close entrants"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+        <p class="help">Fix a name here and it changes everywhere. Results stay.</p>
+        <ol id="names-list" class="names-list"></ol>
+      </div>
     </section>
 
-    <section class="panel">
-      <h2>Tournament <span class="badge">Live</span></h2>
-      <p>Click a participant name to advance them to the next round.</p>
-
-      <div class="bracket-controls">
-        <button class="secondary" id="fullscreenBtn">⛶ Fullscreen</button>
-      </div>
-
-      <div class="bracket-wrapper">
-        <div id="bracketEmpty" class="bracket-empty">No tournament yet. Add participants and click <strong>Generate Tournament</strong>.</div>
-        <div id="bracket" class="bracket" style="display:none;"></div>
-      </div>
-
-      <div class="legend">
-        <div class="legend-item"><span class="legend-dot accent"></span>Click name → advance to next round</div>
-        <div class="legend-item"><span class="legend-dot"></span>BYE placeholder when odd number of participants</div>
-      </div>
-      
-      <div style="margin-top: 16px; padding: 12px; background: rgba(148,163,184,0.05); border-radius: 8px; border-left: 3px solid rgba(148,163,184,0.3); font-size: 0.75rem; color: var(--muted); line-height: 1.6;">
-        <strong style="color: var(--text);">ℹ️ Info:</strong> Make sure to have an even number of participants to avoid empty slots in later rounds. Odd numbers will create BYE placeholders.
-      </div>
+    <section class="work" aria-label="Bracket">
+      <nav id="tabs" class="tabs" aria-label="Rounds" hidden></nav>
+      <div id="stage" class="stage" tabindex="-1"></div>
+      <footer class="bottom live-only">
+        <div class="group">
+          <button id="undo" class="btn icon bare" type="button" aria-label="Undo"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg></button>
+          <button id="redo" class="btn icon bare" type="button" aria-label="Redo"><svg class="i" aria-hidden="true"><use href="#i-redo"/></svg></button>
+          <p id="progress" class="progress"></p>
+        </div>
+        <div class="group">
+          <label class="jump sheet-only"><span class="sr">Go to a round</span>
+            <select id="jump"></select></label>
+          <button id="split" class="btn sheet-only" type="button" aria-pressed="false">Two sides</button>
+          <div class="seg" role="group" aria-label="View">
+            <button id="view-sheet" type="button" aria-pressed="true">Sheet</button>
+            <button id="view-rounds" type="button" aria-pressed="false">Rounds</button>
+          </div>
+          <div class="zoom sheet-only" role="group" aria-label="Zoom">
+            <button id="zoom-out" class="btn icon bare" type="button" aria-label="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button>
+            <output id="zoom-now">100%</output>
+            <button id="zoom-in" class="btn icon bare" type="button" aria-label="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button id="zoom-fit" class="btn bare" type="button">Fit</button>
+          </div>
+          <button id="full" class="btn icon bare" type="button" aria-label="Fullscreen"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
+        </div>
+      </footer>
     </section>
   </main>
 
-  <footer>Single-elimination tournament bracket.</footer>
+  <button id="full-exit" class="btn full-exit" type="button">Exit fullscreen</button>
 
-  <script src="js/script.js"></script>
+  <nav id="menu" class="menu" aria-label="Menu" popover>
+    <button type="button" data-do="new">New bracket</button>
+    <button type="button" data-do="saved">Saved brackets</button>
+    <button type="button" data-do="again" class="live-only">New draw, same names</button>
+    <button type="button" data-do="third" class="live-only" id="menu-third">Play for third place</button>
+    <hr>
+    <button type="button" data-do="image" class="live-only">Save as an image</button>
+    <button type="button" data-do="print" class="live-only">Print or save as PDF</button>
+    <button type="button" data-do="full" class="live-only">Fullscreen</button>
+    <hr class="live-only">
+    <button type="button" data-do="theme" id="menu-theme">Light sheet</button>
+    <button type="button" data-do="keys">Keyboard</button>
+    <a href="https://github.com/desmonub/Brackets">Source on GitHub</a>
+  </nav>
+
+  <dialog id="share" class="dialog" aria-labelledby="share-h">
+    <div class="field-head">
+      <h2 id="share-h">Share</h2>
+      <button class="btn icon bare" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <label for="link" class="help">The whole bracket is stored in this link, as it stands now. After more results, copy it again.</label>
+    <div class="copy">
+      <input id="link" type="text" readonly>
+      <button id="copy" class="btn primary" type="button">Copy link</button>
+    </div>
+    <div class="row">
+      <button id="native-share" class="btn" type="button" hidden>Send to an app</button>
+      <button id="save-image" class="btn" type="button">Save as an image</button>
+      <button id="print" class="btn" type="button">Print or save as PDF</button>
+    </div>
+  </dialog>
+
+  <dialog id="saved" class="dialog" aria-labelledby="saved-h">
+    <div class="field-head">
+      <h2 id="saved-h">Saved brackets</h2>
+      <button class="btn icon bare" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <p class="help">Kept in this browser. The last 50 are saved.</p>
+    <ul id="saved-list" class="saved-list"></ul>
+  </dialog>
+
+  <dialog id="keys" class="dialog" aria-labelledby="keys-h">
+    <div class="field-head">
+      <h2 id="keys-h">Keyboard</h2>
+      <button class="btn icon bare" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <dl class="keys">
+      <div><dt><kbd>Tab</kbd></dt><dd>Into the bracket, then on to that name's score</dd></div>
+      <div><dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Move between names and rounds</dd></div>
+      <div><dt><kbd>Enter</kbd></dt><dd>Send the name through, or take it back</dd></div>
+      <div><dt><kbd>0</kbd> to <kbd>9</kbd></dt><dd>Start typing that name's score</dd></div>
+      <div><dt><kbd>F2</kbd></dt><dd>Rename</dd></div>
+      <div><dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo, and with <kbd>Shift</kbd> redo</dd></div>
+      <div><dt><kbd>+</kbd> <kbd>-</kbd> <kbd>F</kbd></dt><dd>Zoom in, out, and fit, while in the bracket</dd></div>
+    </dl>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
+  <div id="paper" class="paper" aria-hidden="true"></div>
+
+  <noscript><p class="noscript">Brackets needs JavaScript to draw the bracket.</p></noscript>
 </body>
 </html>
