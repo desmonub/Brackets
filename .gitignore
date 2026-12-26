@@ -1,25 +1,11 @@
-# Dependencies
 node_modules/
+*.log
 
-# OS files
-.DS_Store
-Thumbs.db
-*.swp
-*.swo
-*~
-
-# IDE
+# Editors and systems
 .vscode/
 .idea/
-*.sublime-workspace
-*.sublime-project
-
-# Build
-dist/
-build/
-*.min.js
-*.min.css
-
-# Logs
-*.log
-npm-debug.log*
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
